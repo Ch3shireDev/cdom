@@ -392,8 +392,9 @@ static int cdom_format_is_static(const char *format, unsigned int length)
     return length > 0;
 }
 
+/* format_in_rom: 1 for template formats (CDOM_ROM_BYTE), 0 for C strings. */
 static unsigned int cdom_format_va(char *out, unsigned int size, const char *format,
-                                   unsigned int format_length, va_list args)
+                                   unsigned int format_length, int format_in_rom, va_list args)
 {
     unsigned int i = 0;
     unsigned int n = 0;
@@ -404,7 +405,7 @@ static unsigned int cdom_format_va(char *out, unsigned int size, const char *for
     int is_long;
     int negative;
     const char *string;
-    char digits[24];
+    char digits[sizeof(unsigned long) * 3];
     char c;
 
     if (!CDOM_ASSERT(out != 0) || size == 0) {
@@ -414,12 +415,12 @@ static unsigned int cdom_format_va(char *out, unsigned int size, const char *for
         format_length = 0;
     }
     while (i < format_length) {
-        c = CDOM_ROM_BYTE(format + i);
+        c = format_in_rom ? CDOM_ROM_BYTE(format + i) : format[i];
         i++;
         if (c == 0) {
             break;
         }
-        if (c == '&') {
+        if (c == '&' && format_in_rom) {
             skip = cdom_entity(format, i - 1, format_length, &c);
             i += skip ? skip - 1 : 0;
         }
@@ -429,12 +430,12 @@ static unsigned int cdom_format_va(char *out, unsigned int size, const char *for
             }
             continue;
         }
-        c = CDOM_ROM_BYTE(format + i);
+        c = format_in_rom ? CDOM_ROM_BYTE(format + i) : format[i];
         i++;
         is_long = 0;
         if (c == 'l' && i < format_length) {
             is_long = 1;
-            c = CDOM_ROM_BYTE(format + i);
+            c = format_in_rom ? CDOM_ROM_BYTE(format + i) : format[i];
             i++;
         }
         if (c == 's') {
@@ -463,7 +464,8 @@ static unsigned int cdom_format_va(char *out, unsigned int size, const char *for
             }
             digit_count = 0;
             do {
-                digits[digit_count++] = "0123456789abcdef"[number % base];
+                c = (char)(number % base);
+                digits[digit_count++] = (char)(c < 10 ? '0' + c : 'a' + c - 10);
                 number /= base;
             } while (number);
             if (negative && n + 1 < size) {
@@ -552,7 +554,7 @@ void cdom_init(struct cdom_ui *ui, struct cdom_node *nodes, struct cdom_shadow *
                unsigned int capacity, unsigned char *command, unsigned int command_size)
 {
     unsigned int i;
-    if (!CDOM_ASSERT(nodes != 0 && shadows != 0) || !CDOM_ASSERT(command != 0 || command_size == 0)) {
+    if (!CDOM_ASSERT(nodes != 0) || !CDOM_ASSERT(command != 0 || command_size == 0)) {
         capacity = 0;
         command_size = 0;
     }
@@ -571,7 +573,9 @@ void cdom_init(struct cdom_ui *ui, struct cdom_node *nodes, struct cdom_shadow *
     ui->event_count = 0;
     for (i = 0; i < ui->capacity; i++) {
         nodes[i].tag = CDOM_TAG_FREE;
-        shadows[i].sync = 0;
+        if (shadows) {
+            shadows[i].sync = 0;
+        }
     }
 #ifndef CDOM_TINY
     ui->component_count = 0;
@@ -614,7 +618,9 @@ unsigned int cdom_node_add(struct cdom_ui *ui, unsigned int parent, unsigned int
     node->disabled = 0;
     node->static_text = 0;
     node->text[0] = 0;
-    ui->shadow[index].sync = 0;
+    if (ui->shadow) {
+        ui->shadow[index].sync = 0;
+    }
 
     last = (parent == CDOM_NONE) ? ui->root : ui->node[parent].first_child;
     if (last == CDOM_NONE) {
@@ -664,7 +670,9 @@ unsigned int cdom_load_template(struct cdom_ui *ui, const struct cdom_template_n
         node->disabled = entry.disabled;
         node->static_text = (unsigned char)cdom_format_is_static(entry.format, entry.format_length);
         node->text[0] = 0;
-        ui->shadow[base + i].sync = 0;
+        if (ui->shadow) {
+            ui->shadow[base + i].sync = 0;
+        }
     }
     ui->count = (unsigned char)(base + count);
 
@@ -691,7 +699,7 @@ void cdom_node_format(struct cdom_ui *ui, unsigned int index, ...)
     }
     node->static_text = 0;
     va_start(args, index);
-    cdom_format_va(node->text, CDOM_TEXT_SIZE, node->format, node->format_length, args);
+    cdom_format_va(node->text, CDOM_TEXT_SIZE, node->format, node->format_length, 1, args);
     va_end(args);
 }
 
@@ -714,7 +722,7 @@ unsigned int cdom_format(char *out, unsigned int size, const char *format, ...)
     va_list args;
     unsigned int n;
     va_start(args, format);
-    n = cdom_format_va(out, size, format, (unsigned int)-1, args);
+    n = cdom_format_va(out, size, format, (unsigned int)-1, 0, args);
     va_end(args);
     return n;
 }
@@ -734,8 +742,8 @@ int cdom_sync(struct cdom_ui *ui)
     char c;
 
     ui->command_length = 0;
-    if (!CDOM_ASSERT(out != 0 || ui->command_size == 0)) {
-        return 0;
+    if (!CDOM_ASSERT(out != 0 || ui->command_size == 0) || !CDOM_ASSERT(ui->shadow != 0)) {
+        return 0; /* no shadow pool: an SSR-only ui cannot sync */
     }
 
     /* 1. create every element the shim has not seen */
@@ -891,10 +899,13 @@ void cdom_input_set(struct cdom_ui *ui, unsigned int index, const char *text, un
     }
     for (i = 0; i < length; i++) {
         ui->node[index].text[i] = text[i];
-        ui->shadow[index].text[i] = text[i];
     }
     ui->node[index].text[length] = 0;
-    ui->shadow[index].text[length] = 0;
+    if (ui->shadow) {
+        for (i = 0; i <= length; i++) {
+            ui->shadow[index].text[i] = ui->node[index].text[i];
+        }
+    }
     cdom_event_push(ui, CDOM_EVENT_INPUT, index);
 }
 
@@ -980,6 +991,17 @@ enum cdom_render_phase {
     CDOM_RENDER_NEXT
 };
 
+/* Markup pieces of the renderer, in ROM so they cost no RAM on AVR. */
+static const char cdom_markup_open[] CDOM_ROM = "<";
+static const char cdom_markup_close[] CDOM_ROM = "</";
+static const char cdom_markup_end[] CDOM_ROM = ">";
+static const char cdom_markup_quote[] CDOM_ROM = "\"";
+static const char cdom_markup_hidden[] CDOM_ROM = " hidden";
+static const char cdom_markup_disabled[] CDOM_ROM = " disabled";
+static const char cdom_markup_value[] CDOM_ROM = " value=\"";
+static const char cdom_markup_id[] CDOM_ROM = " data-cdom=\"";
+static const char cdom_markup_entities[] CDOM_ROM = "&amp;&lt;&gt;&quot;";
+
 enum cdom_piece_mode {
     CDOM_PIECE_RAM,
     CDOM_PIECE_ROM,
@@ -996,7 +1018,7 @@ static int cdom_render_piece(struct cdom_render *state, char *out, unsigned int 
     unsigned int j;
     unsigned int k = 0;
     unsigned int count;
-    const char *entity;
+    unsigned int entity;
     char c;
 
     if (!CDOM_ASSERT(*written <= size) || !CDOM_ASSERT(source != 0 || length == 0)) {
@@ -1007,23 +1029,23 @@ static int cdom_render_piece(struct cdom_render *state, char *out, unsigned int 
         if (c == 0) {
             break;
         }
-        entity = 0;
+        entity = 0; /* offset + 1 into cdom_markup_entities, 0 = none */
         count = 1;
         if (mode == CDOM_PIECE_ESCAPED) {
             if (c == '&') {
-                entity = "&amp;";
+                entity = 1;
                 count = 5;
             }
             if (c == '<') {
-                entity = "&lt;";
+                entity = 6;
                 count = 4;
             }
             if (c == '>') {
-                entity = "&gt;";
+                entity = 10;
                 count = 4;
             }
             if (c == '"') {
-                entity = "&quot;";
+                entity = 14;
                 count = 6;
             }
         }
@@ -1035,7 +1057,7 @@ static int cdom_render_piece(struct cdom_render *state, char *out, unsigned int 
                 state->offset = k;
                 return 0;
             }
-            out[(*written)++] = entity ? entity[j] : c;
+            out[(*written)++] = entity ? CDOM_ROM_BYTE(cdom_markup_entities + entity - 1 + j) : c;
         }
     }
     state->offset = 0;
@@ -1109,7 +1131,7 @@ unsigned int cdom_render_chunk(const struct cdom_ui *ui, struct cdom_render *sta
     int is_text;
     int is_input;
     int is_void;
-    char number[24];
+    char number[20];
 
     if (!CDOM_ASSERT(out != 0 || size == 0)) {
         return 0;
@@ -1127,7 +1149,7 @@ unsigned int cdom_render_chunk(const struct cdom_ui *ui, struct cdom_render *sta
         switch (state->phase) {
         case CDOM_RENDER_OPEN:
             if (!is_text) {
-                done = cdom_render_piece(state, out, size, &written, "<", 1, CDOM_PIECE_RAM);
+                done = cdom_render_piece(state, out, size, &written, cdom_markup_open, 1, CDOM_PIECE_ROM);
             }
             break;
         case CDOM_RENDER_NAME:
@@ -1139,7 +1161,18 @@ unsigned int cdom_render_chunk(const struct cdom_ui *ui, struct cdom_render *sta
             break;
         case CDOM_RENDER_ID:
             if (!is_text) {
-                number_length = cdom_format(number, sizeof number, " data-cdom=\"%u\"", (unsigned int)state->node);
+                for (number_length = 0; number_length < 12; number_length++) {
+                    number[number_length] = CDOM_ROM_BYTE(cdom_markup_id + number_length);
+                }
+                /* node index, at most 3 digits; no formatter call to keep the stack flat */
+                if (state->node >= 100) {
+                    number[number_length++] = (char)('0' + state->node / 100);
+                }
+                if (state->node >= 10) {
+                    number[number_length++] = (char)('0' + state->node / 10 % 10);
+                }
+                number[number_length++] = (char)('0' + state->node % 10);
+                number[number_length++] = '"';
                 done = cdom_render_piece(state, out, size, &written, number, number_length, CDOM_PIECE_RAM);
             }
             break;
@@ -1150,17 +1183,17 @@ unsigned int cdom_render_chunk(const struct cdom_ui *ui, struct cdom_render *sta
             break;
         case CDOM_RENDER_HIDDEN:
             if (!is_text && node->hidden) {
-                done = cdom_render_piece(state, out, size, &written, " hidden", 7, CDOM_PIECE_RAM);
+                done = cdom_render_piece(state, out, size, &written, cdom_markup_hidden, 7, CDOM_PIECE_ROM);
             }
             break;
         case CDOM_RENDER_DISABLED:
             if (!is_text && node->disabled) {
-                done = cdom_render_piece(state, out, size, &written, " disabled", 9, CDOM_PIECE_RAM);
+                done = cdom_render_piece(state, out, size, &written, cdom_markup_disabled, 9, CDOM_PIECE_ROM);
             }
             break;
         case CDOM_RENDER_VALUE:
             if (is_input) {
-                done = cdom_render_piece(state, out, size, &written, " value=\"", 8, CDOM_PIECE_RAM);
+                done = cdom_render_piece(state, out, size, &written, cdom_markup_value, 8, CDOM_PIECE_ROM);
             }
             break;
         case CDOM_RENDER_VALUE_TEXT:
@@ -1170,12 +1203,12 @@ unsigned int cdom_render_chunk(const struct cdom_ui *ui, struct cdom_render *sta
             break;
         case CDOM_RENDER_VALUE_END:
             if (is_input) {
-                done = cdom_render_piece(state, out, size, &written, "\"", 1, CDOM_PIECE_RAM);
+                done = cdom_render_piece(state, out, size, &written, cdom_markup_quote, 1, CDOM_PIECE_ROM);
             }
             break;
         case CDOM_RENDER_OPEN_END:
             if (!is_text) {
-                done = cdom_render_piece(state, out, size, &written, ">", 1, CDOM_PIECE_RAM);
+                done = cdom_render_piece(state, out, size, &written, cdom_markup_end, 1, CDOM_PIECE_ROM);
             }
             break;
         case CDOM_RENDER_TEXT:
@@ -1194,12 +1227,12 @@ unsigned int cdom_render_chunk(const struct cdom_ui *ui, struct cdom_render *sta
             break;
         case CDOM_RENDER_CLOSE:
             if (!is_void) {
-                done = cdom_render_piece(state, out, size, &written, "</", 2, CDOM_PIECE_RAM);
+                done = cdom_render_piece(state, out, size, &written, cdom_markup_close, 2, CDOM_PIECE_ROM);
             }
             break;
         case CDOM_RENDER_CLOSE_END:
             if (!is_void) {
-                done = cdom_render_piece(state, out, size, &written, ">", 1, CDOM_PIECE_RAM);
+                done = cdom_render_piece(state, out, size, &written, cdom_markup_end, 1, CDOM_PIECE_ROM);
             }
             break;
         default: /* CDOM_RENDER_NEXT */

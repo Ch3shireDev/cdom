@@ -237,6 +237,8 @@ web/cdom.js             browser shim
 web/index.html, style.css
 web/tutorial.html       getting-started tutorial (shows the real starter/ and demo/ files)
 starter/                the app `make new NAME=...` copies: app.c, app.html, Makefile, public/
+attiny/                 the ATtiny85 example: status.c, status.html, Makefile (avr-gcc)
+web/attiny.html         ATtiny85 tutorial
 demo/                   main, button, input, label (.c + .html), ssr.c
 demo_string/app.c       runtime template example
 tests/test_native.c     drives the demo without a browser, checks commands and SSR
@@ -259,11 +261,10 @@ Works and is tested (`make test`, plus a manual run in Chrome):
 
 Not there yet:
 
-- **Not run on AVR.** Types and ROM access are designed for it
-  (`CDOM_ROM`, `CDOM_ROM_BYTE`, `CDOM_ROM_TEMPLATE_READ`), but nothing has
-  been compiled with avr-gcc. The demo itself would not fit an ATtiny85:
-  15 nodes plus a 1 KB command buffer. A small UI rendered with SSR only
-  (no shadow, no command buffer) is the realistic ATtiny target.
+- **Not run on a real AVR yet.** `attiny/` builds with avr-gcc for an
+  ATtiny85 (5586 / 8192 B flash, 236 / 512 B static RAM, SSR only, no
+  shadow pool) and its output is checked on the host, but it has not been
+  flashed onto a chip. See the [ATtiny tutorial](web/attiny.html).
 - **Structure is append-only.** Nodes can be added (`cdom_node_add`) but
   not removed or reordered; use `hidden` for things that come and go, like
   you would with a fixed pool on a device anyway.

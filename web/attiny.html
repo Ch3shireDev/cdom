@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CDOM tutorial - a web page from an ATtiny85</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="tutorial">
+  <p class="hint"><a href="index.html">CDOM</a> / <a href="tutorial.html">tutorial</a> / ATtiny85</p>
+  <h1>A web page from an ATtiny85 <small>8 KB of flash, 512 bytes of RAM, one HTML page</small></h1>
+
+  <p>
+    The <a href="tutorial.html">first tutorial</a> ran CDOM in the browser. This one runs it on
+    the smallest chip it was designed for: an ATtiny85 that keeps a few nodes in RAM, fills in
+    its numbers and streams the page as HTML over a serial line, 8 bytes at a time. No DOM,
+    no shim, no JavaScript: only the server-side half of CDOM.
+  </p>
+
+  <h2 id="status">What's verified, and what isn't</h2>
+  <table>
+    <tr><th>Compiles for AVR</th><td>Yes. avr-gcc 5.4.0, <code>-std=c89 -pedantic -Werror -Os -mmcu=attiny85</code>.
+      CI builds it on every push.</td></tr>
+    <tr><th>Fits</th><td>Yes. <strong>5586 of 8192 bytes of flash</strong> (68%) and
+      <strong>236 of 512 bytes of static RAM</strong>. The deepest call chain
+      (<code>cdom_render_chunk</code>) needs about 150 bytes of stack, measured with
+      <code>-fstack-usage</code>, so about 120 bytes are left over.</td></tr>
+    <tr><th>Output</th><td>Yes, on a PC: the same <code>status.c</code> built for the host
+      (<code>make host</code>) with simulated pins. That's the output shown below.</td></tr>
+    <tr><th>Runs on a real chip</th><td><strong>Not tested yet.</strong> Nobody has flashed it onto
+      an ATtiny85 so far. The UART is bit-banged on the internal RC oscillator, which is
+      usually close enough for 9600 baud, but may need <code>OSCCAL</code> tuning on your chip.</td></tr>
+  </table>
+
+  <h2 id="parts">1. Parts</h2>
+  <ul>
+    <li>An ATtiny85 and a programmer (USBasp, or an Arduino as ISP).</li>
+    <li>A USB-serial adapter (3.3 V or 5 V, matching your supply).</li>
+    <li>A push button, an LED and a resistor of about 330 Ω.</li>
+  </ul>
+<pre><code>ATtiny85
+pin 5  PB0  ── button ── GND        (internal pull-up)
+pin 6  PB1  ── 330 Ω ── LED ── GND
+pin 2  PB3  ── RX of the USB-serial adapter   (9600 8N1)
+pin 4  GND  ── GND of the adapter
+pin 8  VCC  ── 3.3–5 V</code></pre>
+
+  <h2 id="tools">2. Tools</h2>
+<pre><code>sudo apt install gcc-avr avr-libc binutils-avr avrdude</code></pre>
+  <p class="hint">
+    macOS: <code>brew tap osx-cross/avr &amp;&amp; brew install avr-gcc avrdude</code>.
+    You don't need the AVR tools to follow along: <code>make host</code> only needs a C compiler.
+  </p>
+
+  <h2 id="build">3. Build, check the size, flash</h2>
+<pre><code>cd cdom/attiny
+make host     # run it on your PC first: prints the pages the chip would send
+make          # build/status.hex, then flash/RAM use; fails if it doesn't fit
+make flash    # avrdude with a USBasp; sets the fuse for the 8 MHz internal clock</code></pre>
+  <p>Then watch the serial port and press the button:</p>
+<pre><code>screen /dev/ttyUSB0 9600         # or: cat /dev/ttyUSB0 &gt; page.html</code></pre>
+
+  <h2 id="template">4. The template</h2>
+  <p>Same rules as in the browser: ids name nodes for C, <code>%u</code> and <code>%s</code> are holes for values.</p>
+  <pre><code data-src="src/attiny/status.html">loading...</code></pre>
+  <p>
+    <code>cdomc</code> turns it into a const table. With <code>CDOM_ROM</code> set to
+    <code>PROGMEM</code>, the table and every string in it stay in flash; RAM only holds
+    the nodes themselves.
+  </p>
+
+  <h2 id="code">5. The code</h2>
+  <pre><code data-src="src/attiny/status.c">loading...</code></pre>
+  <ul>
+    <li><strong>Configuration before the include.</strong> <code>CDOM_TINY</code> drops the runtime
+      parser; <code>CDOM_ROM</code>, <code>CDOM_ROM_BYTE</code> and <code>CDOM_ROM_TEMPLATE_READ</code>
+      point CDOM at flash through avr-libc's <code>pgm_read_byte</code> and <code>memcpy_P</code>.</li>
+    <li><strong>No shadow pool, no command buffer.</strong> <code>cdom_init(&amp;ui, nodes, 0, count, 0, 0)</code>
+      makes a render-only pool. That alone saves the shadow copy and the command buffer the browser needs.</li>
+    <li><strong>Streaming.</strong> <code>cdom_render_chunk</code> fills an 8 byte buffer and returns;
+      the loop sends it and asks for more. No callback, no full-page buffer.</li>
+    <li><strong>Same shape as the browser.</strong> <code>app_init</code> once,
+      <code>app_frame</code> forever. Only the platform section at the top changes.</li>
+    <li><strong>No <code>util/delay.h</code>.</strong> It isn't C89 (it pulls in <code>inline</code>
+      functions from <code>math.h</code>), so the code calls GCC's
+      <code>__builtin_avr_delay_cycles</code> directly.</li>
+  </ul>
+
+  <h2 id="output">6. What comes out of the serial line</h2>
+  <p>Generated by <code>make host</code>: the page at boot, then after two simulated button presses.</p>
+  <pre><code data-src="src/attiny/serial.txt">loading...</code></pre>
+  <p class="hint">
+    Save one page to a file and open it in a browser, or put a tiny bridge in front of the
+    serial port (an ESP-01, a Raspberry Pi, a 20-line script) to serve it over HTTP.
+  </p>
+
+  <h2 id="makefile">7. The Makefile</h2>
+  <pre><code data-src="src/attiny/Makefile">loading...</code></pre>
+
+  <h2 id="limits">Limits worth knowing</h2>
+  <ul>
+    <li>Every node carries a <code>CDOM_TEXT_SIZE</code> buffer (16 bytes here), even nodes whose
+      text is static and lives in flash. Fewer, denser nodes save RAM; that's why the template
+      puts the number inside the paragraph instead of in a separate <code>&lt;b&gt;</code>.</li>
+    <li><code>%u</code> is 16-bit on AVR. Use <code>%lu</code> with an <code>unsigned long</code> for bigger numbers.</li>
+    <li>Interactive pages (clicks coming back to the chip) need the browser half: a shadow pool,
+      a command buffer and something running <code>cdom.js</code>. That doesn't fit in 512 bytes
+      next to a real UI; a chip with 2 KB of RAM, like the ATmega328, is probably the floor for that.</li>
+  </ul>
+
+  <h2 id="next">Where next</h2>
+  <ul>
+    <li><a href="tutorial.html">The browser tutorial</a>, if you skipped it.</li>
+    <li><a href="ssr.html">ssr.html</a>: the bigger component demo, server-rendered the same way.</li>
+    <li>The rules this code follows (NASA Power of 10, MISRA, Tiger Style) are in
+      <a href="https://github.com/Ch3shireDev/cdom/blob/master/CLAUDE.md">CLAUDE.md</a>.</li>
+  </ul>
+  <footer class="hint"><a href="https://github.com/Ch3shireDev/cdom/tree/master/attiny">Source on GitHub</a></footer>
+</main>
+<script>
+  for (const element of document.querySelectorAll("code[data-src]")) {
+    fetch(element.dataset.src)
+      .then((response) => (response.ok ? response.text() : Promise.reject(response.status)))
+      .then((text) => { element.textContent = text.trimEnd(); })
+      .catch(() => { element.textContent = `Could not load ${element.dataset.src}`; });
+  }
+</script>
+</body>
+</html>

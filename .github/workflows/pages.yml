@@ -23,14 +23,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Install clang and wasm-ld
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Install clang, wasm-ld and avr-gcc
+        run: sudo apt-get update && sudo apt-get install -y clang lld gcc-avr avr-libc binutils-avr
       - name: Native tests (C89, pedantic)
         run: make test
       - name: Build site
         run: make all
       - name: Tutorial path works (make new + build the new app)
         run: make new NAME=ci && make -C apps/ci check all
+      - name: ATtiny85 build fits (flash and RAM printed by avr-size)
+        run: make -C attiny
       - uses: actions/configure-pages@v5
         if: github.event_name != 'pull_request'
       - uses: actions/upload-pages-artifact@v5

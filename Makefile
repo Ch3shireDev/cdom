@@ -26,11 +26,12 @@ WASM_FLAGS := --target=wasm32 $(WARN) -O2 -ffreestanding -nostdlib -mbulk-memory
               -Wl,--export=cdom_wasm_node_text -Wl,--export=cdom_wasm_event \
               -Wl,--export=cdom_wasm_input -Wl,--export=cdom_assert_line
 
-TUTORIAL_SRC := starter/app.c starter/app.html starter/Makefile demo/main.html demo/button.c demo/button.html
+TUTORIAL_SRC := starter/app.c starter/app.html starter/Makefile demo/main.html demo/button.c demo/button.html \
+                attiny/status.c attiny/status.html attiny/Makefile
 
 .PHONY: all test serve clean new
 
-all: dist/index.html dist/tutorial.html dist/cdom.js dist/style.css dist/demo.wasm dist/string.wasm \
+all: dist/index.html dist/tutorial.html dist/attiny.html dist/src/attiny/serial.txt dist/cdom.js dist/style.css dist/demo.wasm dist/string.wasm \
      dist/starter.wasm dist/ssr.html $(TUTORIAL_SRC:%=dist/src/%)
 
 build/cdomc: tools/cdomc.c cdom.h
@@ -60,6 +61,12 @@ dist/starter.wasm: starter/app.c starter/app.html cdom.h tools/cdomc.c
 	@mkdir -p dist
 	$(MAKE) -C starter dist/app.wasm
 	cp starter/dist/app.wasm $@
+
+# What the ATtiny sends over serial, produced by the same code built for the host.
+dist/src/attiny/serial.txt: attiny/status.c attiny/status.html cdom.h tools/cdomc.c
+	@mkdir -p $(dir $@)
+	$(MAKE) -C attiny build/status_host
+	attiny/build/status_host > $@
 
 # Sources shown on the tutorial page are the real files, copied at build time.
 dist/src/%: %
@@ -94,4 +101,5 @@ serve: all
 
 clean:
 	$(MAKE) -C starter clean
+	$(MAKE) -C attiny clean
 	rm -rf build dist

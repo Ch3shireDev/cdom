@@ -96,9 +96,14 @@ export async function cdomStart(url, mount) {
   wasm.app_init();
   apply();
   // Polling, like a main loop on a device: one app_frame per animation frame.
+  let reported = false;
   function frame() {
     wasm.app_frame();
     apply();
+    if (!reported && wasm.cdom_assert_line()) {
+      reported = true;
+      console.error(`cdom: assertion failed at cdom.h:${wasm.cdom_assert_line()}`);
+    }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

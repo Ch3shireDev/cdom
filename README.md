@@ -15,6 +15,22 @@ Live demo (once Pages is enabled): https://ch3shiredev.github.io/cdom/
 > Status: working prototype. Everything described here builds and runs, see
 > [What works and what doesn't](#what-works-and-what-doesnt).
 
+## Getting started
+
+```bash
+git clone https://github.com/Ch3shireDev/cdom.git
+cd cdom
+make new NAME=hello      # copies starter/ to apps/hello
+cd apps/hello
+make serve               # http://localhost:8000
+```
+
+Needs `make`, a C compiler and `clang` + `lld` (`sudo apt install clang lld`;
+on macOS `brew install llvm lld` and pass `WASM_CC=$(brew --prefix llvm)/bin/clang`).
+The step-by-step version with live examples is the
+[tutorial](https://ch3shiredev.github.io/cdom/tutorial.html)
+(source: [web/tutorial.html](web/tutorial.html)).
+
 ## The idea in 30 seconds
 
 ```c
@@ -66,8 +82,13 @@ style preferences:
 - **Primitive and explicit.** Long `cdom_`-prefixed names, shallow call depth,
   structs you write to directly (`ui.node[i].hidden = 1`).
 - **Macros only where unavoidable**: the implementation guard, sizes,
-  `CDOM_TINY`, and ROM access (`CDOM_ROM`, `CDOM_ROM_BYTE`) for things like
-  AVR `PROGMEM`.
+  `CDOM_TINY`, ROM access (`CDOM_ROM`, `CDOM_ROM_BYTE`) for things like
+  AVR `PROGMEM`, and `CDOM_ASSERT`.
+- **Assertions that recover.** `if (!CDOM_ASSERT(index < ui->count)) return;`
+  The default records the first failing line (`cdom_assert_line()`, which
+  `cdom.js` reports in the console) instead of aborting; define your own
+  `CDOM_ASSERT` to trap. NASA Power of 10, JPL, MISRA and Tiger Style rules
+  are in [CLAUDE.md](CLAUDE.md).
 - **16-bit `int` safe.** Nothing assumes `int` is 32 bits; the target to aim
   for is an ATtiny85 (512 B RAM, strings in flash).
 
@@ -214,6 +235,8 @@ cdom.h                  the library (single header)
 tools/cdomc.c           template compiler
 web/cdom.js             browser shim
 web/index.html, style.css
+web/tutorial.html       getting-started tutorial (shows the real starter/ and demo/ files)
+starter/                the app `make new NAME=...` copies: app.c, app.html, Makefile, public/
 demo/                   main, button, input, label (.c + .html), ssr.c
 demo_string/app.c       runtime template example
 tests/test_native.c     drives the demo without a browser, checks commands and SSR

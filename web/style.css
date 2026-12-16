@@ -31,3 +31,19 @@ a { color: var(--accent); }
 .field-input { font: inherit; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--ink); }
 .label { font-size: 1rem; margin: .5rem 0; }
 .milestone { color: var(--accent); font-weight: bold; }
+.mount button:not(.button) {
+  font: inherit; padding: .45rem .9rem; border-radius: 4px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+}
+.start { display: inline-block; margin: .5rem 0 1rem; padding: .55rem 1rem; border-radius: 4px;
+  background: var(--accent); color: #fff; text-decoration: none; font-weight: bold; }
+.tutorial { line-height: 1.6; }
+.tutorial h2 { margin-top: 2.25rem; padding-top: .5rem; border-top: 1px solid var(--line); }
+pre { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: .8rem 1rem;
+  overflow-x: auto; font-size: .82rem; line-height: 1.45; }
+td pre { margin: 0; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: .4rem .5rem .4rem 0; border-bottom: 1px solid var(--line); }
+th { width: 9rem; font-weight: normal; color: var(--muted); }
+dt { margin-top: .75rem; }
+dd { margin-left: 1rem; color: var(--muted); }

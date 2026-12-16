@@ -24,6 +24,6 @@ int main(void)
     while ((length = cdom_render_chunk(&main_ui, &render, chunk, sizeof chunk)) != 0) {
         fwrite(chunk, 1, length, stdout);
     }
-    printf("\n%s\n", main_state.clicks == 1 ? "tiny build ok" : "tiny build FAILED");
-    return main_state.clicks != 1;
+    printf("\n%s\n", main_state.clicks == 1 && cdom_assert_count() == 0 ? "tiny build ok" : "tiny build FAILED");
+    return main_state.clicks != 1 || cdom_assert_count() != 0;
 }

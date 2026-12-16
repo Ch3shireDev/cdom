@@ -29,6 +29,8 @@ jobs:
         run: make test
       - name: Build site
         run: make all
+      - name: Tutorial path works (make new + build the new app)
+        run: make new NAME=ci && make -C apps/ci check all
       - uses: actions/configure-pages@v5
         if: github.event_name != 'pull_request'
       - uses: actions/upload-pages-artifact@v5

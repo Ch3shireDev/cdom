@@ -67,12 +67,11 @@ void app_init(void)
 {
     struct cdom_event event;
     cdom_init(&main_ui, main_nodes, main_shadows, MAIN_NODE_COUNT, main_commands, sizeof main_commands);
-    cdom_load_template(&main_ui, main_template, MAIN_NODE_COUNT);
+    if (cdom_load_template(&main_ui, main_template, MAIN_NODE_COUNT) == CDOM_NONE) {
+        return; /* pool too small: nothing to show */
+    }
     main_state.clicks = 0;
     main_state.text_empty = 1;
-#ifdef CDOM_WASM
-    cdom_wasm_bind(&main_ui);
-#endif
     cdom_event_poll(&main_ui, &event); /* empty queue: a CDOM_EVENT_NONE */
     main_update(&main_ui, 0, &main_state, &event);
     cdom_sync(&main_ui);

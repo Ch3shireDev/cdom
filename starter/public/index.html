@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My CDOM app</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+  .card { border: 1px solid #ccc; border-radius: 6px; padding: 1.25rem; }
+  button { font: inherit; padding: .4rem .9rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="app">Loading app.wasm...</div>
+<script type="module">
+  import { cdomStart } from "./cdom.js";
+  cdomStart("app.wasm", document.getElementById("app"));
+</script>
+</body>
+</html>

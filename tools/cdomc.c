@@ -190,6 +190,11 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (cdom_assert_count() != 0) {
+        fprintf(stderr, "cdomc: internal assertion failed at cdom.h:%u\n", cdom_assert_line());
+        return 1;
+    }
+
     out = fopen(argv[2], "wb");
     if (!out) {
         fprintf(stderr, "cdomc: cannot write %s\n", argv[2]);

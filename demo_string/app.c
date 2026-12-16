@@ -33,9 +33,6 @@ static unsigned int app_minus;
 void app_init(void)
 {
     cdom_init(&app_ui, app_nodes, app_shadows, 16, app_commands, sizeof app_commands);
-#ifdef CDOM_WASM
-    cdom_wasm_bind(&app_ui);
-#endif
     cdom_component_add(&app_ui, "counter-button", counter_button);
     if (cdom_load_string(&app_ui, counter_template) == CDOM_NONE) {
         return; /* app_ui.error says why */

@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CDOM tutorial - your first web UI in C89</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="tutorial">
+  <p class="hint"><a href="index.html">CDOM</a> / tutorial</p>
+  <h1>Your first web UI in C89 <small>ten minutes, three commands, zero JavaScript to write</small></h1>
+
+  <p>
+    CDOM lets you build a browser UI the way you would build firmware: a fixed array of nodes,
+    a main loop, no malloc, no libc. The same C runs in the browser (as WebAssembly) and can
+    render HTML on a microcontroller. This page is the whole getting-started path.
+  </p>
+
+  <h2 id="result">0. What you will have at the end</h2>
+  <p>This button is the starter app from the repository, compiled from C, running right here:</p>
+  <div id="starter-app" class="mount"><p class="hint">Loading starter.wasm...</p></div>
+
+  <h2 id="install">1. Install the tools (once)</h2>
+  <p>You need <code>make</code>, a C compiler, <code>clang</code> with <code>wasm-ld</code>, git and Python 3 (only to serve files).</p>
+  <table>
+    <tr><th>Ubuntu, Debian, WSL</th><td><pre><code>sudo apt install build-essential clang lld git python3</code></pre></td></tr>
+    <tr><th>macOS</th><td><pre><code>xcode-select --install
+brew install llvm lld</code></pre>
+      <p class="hint">Apple's clang cannot target WebAssembly, so pass Homebrew's:
+      <code>make serve WASM_CC=$(brew --prefix llvm)/bin/clang</code></p></td></tr>
+    <tr><th>Windows</th><td><p class="hint">Use WSL and follow the Ubuntu line.</p></td></tr>
+  </table>
+  <p class="hint">No Emscripten, no Node, no npm, no bundler. That's the point.</p>
+
+  <h2 id="start">2. Create and run your app</h2>
+<pre><code>git clone https://github.com/Ch3shireDev/cdom.git
+cd cdom
+make new NAME=hello
+cd apps/hello
+make serve</code></pre>
+  <p>
+    Open <a href="http://localhost:8000">http://localhost:8000</a>. You should see the button from step 0.
+    <code>make new</code> copied <code>starter/</code> into <code>apps/hello</code>; that folder is now yours.
+  </p>
+  <p class="hint">
+    No clang yet? <code>make check</code> still works with just a C compiler: it compiles
+    your app natively with <code>-std=c89 -pedantic</code>.
+  </p>
+
+  <h2 id="files">3. The two files that matter</h2>
+  <p>A component is two files with the same name. The view, <code>app.html</code>:</p>
+  <pre><code data-src="src/starter/app.html">loading...</code></pre>
+  <ul>
+    <li><code>id="..."</code> gives a node a name in C. <code>make</code> turns <code>app.html</code> into
+      <code>build/app.gen.h</code> with <code>APP_COUNT</code>, <code>APP_INCREMENT</code> and a const node table.
+      The ids are not sent to the browser.</li>
+    <li><code>%u</code> is a hole. The format string lives in the template; C only passes the number.</li>
+  </ul>
+  <p>The logic, <code>app.c</code>:</p>
+  <pre><code data-src="src/starter/app.c">loading...</code></pre>
+  <ul>
+    <li><strong>The DOM is an array.</strong> <code>app_nodes</code> holds every element. You own the memory;
+      CDOM never allocates.</li>
+    <li><strong><code>app_init</code></strong> runs once. <strong><code>app_frame</code></strong> runs on every
+      animation frame, exactly like <code>for (;;)</code> on a device.</li>
+    <li><strong>Events are polled</strong>, like an interrupt flag: no callbacks, no function pointers.</li>
+    <li><strong><code>cdom_sync</code></strong> compares the array with what the browser already has and sends only
+      the difference to <a href="cdom.js">cdom.js</a>, about 100 lines that apply it to the page.</li>
+  </ul>
+
+  <h2 id="change">4. Change something</h2>
+  <p>Add a reset button. In <code>app.html</code>, under the first button:</p>
+<pre><code>&lt;button id="reset"&gt;Reset&lt;/button&gt;</code></pre>
+  <p>In <code>app.c</code>, inside the <code>while</code> loop of <code>app_frame</code>:</p>
+<pre><code>if (event.type == CDOM_EVENT_CLICK &amp;&amp; event.node == APP_RESET) {
+    app_clicks = 0;
+}</code></pre>
+  <p>
+    Stop the server with Ctrl+C, run <code>make serve</code> again and reload the page.
+    <code>APP_RESET</code> exists because <code>make</code> regenerated the header from your HTML.
+    A typo in an id is a compile error, not a blank page.
+  </p>
+
+  <h2 id="components">5. Split it into components</h2>
+  <p>
+    Bigger UIs are made of components: <code>name.c</code> + <code>name.html</code>, used as
+    <code>&lt;c-name id="..."&gt;</code>. This is the button component from the demo:
+  </p>
+  <pre><code data-src="src/demo/button.html">loading...</code></pre>
+  <pre><code data-src="src/demo/button.c">loading...</code></pre>
+  <p>
+    The parent fills <code>struct button_input</code>, the child fills <code>struct button_output</code>,
+    and <code>clicked</code> is set for exactly one update. The parent owns all state;
+    siblings never talk to each other directly. Attributes on the tag fill the child's
+    lone <code>%s</code>, so <code>caption="Click me"</code> becomes the button's text.
+    Here is the parent template of the demo, with an input, two buttons and a label:
+  </p>
+  <pre><code data-src="src/demo/main.html">loading...</code></pre>
+  <p>And here it is running:</p>
+  <div id="demo-app" class="mount"><p class="hint">Loading demo.wasm...</p></div>
+  <p class="hint">
+    To use a component in your app: copy <code>button.c</code> and <code>button.html</code> into
+    <code>apps/hello</code>, add <code>#include "button.c"</code> to <code>app.c</code> after
+    <code>cdom.h</code>, and write <code>&lt;c-button id="ok" caption="OK"&gt;&lt;/c-button&gt;</code>
+    in <code>app.html</code>. The full source is in
+    <a href="https://github.com/Ch3shireDev/cdom/tree/master/demo">demo/</a>.
+  </p>
+
+  <h2 id="publish">6. Put it online</h2>
+  <p>
+    <code>dist/</code> is a static site: <code>index.html</code>, <code>cdom.js</code> and
+    <code>app.wasm</code>. Copy it to any web server, or to GitHub Pages: this repository's
+    <a href="https://github.com/Ch3shireDev/cdom/blob/master/.github/workflows/pages.yml">workflow</a>
+    runs <code>make</code> and deploys <code>dist/</code> on every push. Enable it once with
+    Settings → Pages → Source: GitHub Actions.
+  </p>
+
+  <h2 id="rules">7. The rules of the house</h2>
+  <ul>
+    <li>C89 only: no <code>//</code>, no <code>bool</code>, declarations at the top of a block.
+      The Makefile builds with <code>-std=c89 -pedantic -Werror</code>, so the compiler tells you.</li>
+    <li>No malloc, no libc, no recursion, no function pointers.</li>
+    <li>Fixed sizes: a node's text is 32 bytes unless you <code>#define CDOM_TEXT_SIZE</code>
+      before including <code>cdom.h</code>.</li>
+  </ul>
+  <p>
+    The full list, with the NASA, JPL, MISRA and Tiger Style rules behind it, is in
+    <a href="https://github.com/Ch3shireDev/cdom/blob/master/CLAUDE.md">CLAUDE.md</a>.
+  </p>
+
+  <h2 id="trouble">If something goes wrong</h2>
+  <dl>
+    <dt><code>error: 'clang' not found</code> or <code>unable to execute command: wasm-ld</code></dt>
+    <dd>Install clang and lld (step 1).</dd>
+    <dt><code>No available targets are compatible with triple "wasm32"</code></dt>
+    <dd>That's Apple's clang. Use Homebrew's: <code>make WASM_CC=$(brew --prefix llvm)/bin/clang</code>.</dd>
+    <dt>The page stays on "Loading app.wasm..."</dt>
+    <dd>Open it through <code>make serve</code>, not by double-clicking the file: browsers don't load
+      WebAssembly from <code>file://</code>.</dd>
+    <dt>A compile error about something you didn't write</dt>
+    <dd>Probably a C99-ism, like a <code>//</code> comment or a declaration after a statement.</dd>
+  </dl>
+
+  <h2 id="next">Where next</h2>
+  <ul>
+    <li><a href="ssr.html">ssr.html</a>: the same demo rendered to HTML in 16 byte chunks, the way a
+      microcontroller would send it (<code>demo/ssr.c</code>).</li>
+    <li>Templates without a build step: <code>cdom_load_string</code>, see
+      <code>demo_string/app.c</code> and the second panel on the <a href="index.html">home page</a>.</li>
+    <li><a href="https://github.com/Ch3shireDev/cdom#readme">README</a>: how sync, SSR and both template modes work,
+      and what's still missing.</li>
+  </ul>
+  <footer class="hint"><a href="https://github.com/Ch3shireDev/cdom">Source on GitHub</a></footer>
+</main>
+<script type="module">
+  import { cdomStart } from "./cdom.js";
+  for (const element of document.querySelectorAll("code[data-src]")) {
+    fetch(element.dataset.src)
+      .then((response) => (response.ok ? response.text() : Promise.reject(response.status)))
+      .then((text) => { element.textContent = text.trimEnd(); })
+      .catch(() => { element.textContent = `Could not load ${element.dataset.src}`; });
+  }
+  for (const [url, id] of [["starter.wasm", "starter-app"], ["demo.wasm", "demo-app"]]) {
+    cdomStart(url, document.getElementById(id)).catch((error) => {
+      document.getElementById(id).textContent = `Failed to start ${url}: ${error}`;
+    });
+  }
+</script>
+</body>
+</html>

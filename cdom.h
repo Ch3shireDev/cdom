@@ -35,6 +35,9 @@
  *   CDOM_ROM_BYTE(p)      read one byte of read-only data (AVR: pgm_read_byte)
  *   CDOM_ROM_TEMPLATE_READ(dst, src)  copy one template entry from ROM
  *   CDOM_WASM             add the exports used by cdom.js
+ *   CDOM_ASSERT(c)        assertion; default records the line of the first
+ *                         failure (see cdom_assert_line) and evaluates to 0,
+ *                         so callers recover: if (!CDOM_ASSERT(x)) return;
  */
 #ifndef CDOM_H
 #define CDOM_H
@@ -79,6 +82,14 @@
 #endif
 
 #define CDOM_NONE 255
+
+/* The one macro beyond configuration: an assertion that evaluates to 1 when
+ * the condition holds. On failure it records the line and evaluates to 0;
+ * every use is followed by an explicit recovery (NASA Power of 10, rule 5).
+ * Override it before including to trap on your platform. */
+#ifndef CDOM_ASSERT
+#define CDOM_ASSERT(condition) ((condition) ? 1 : cdom_assert_failed(__LINE__))
+#endif
 
 enum cdom_tag {
     CDOM_TAG_FREE,
@@ -236,6 +247,9 @@ struct cdom_ui {
 #endif
 };
 
+int cdom_assert_failed(unsigned int line);
+unsigned int cdom_assert_line(void);
+unsigned int cdom_assert_count(void);
 void cdom_init(struct cdom_ui *ui, struct cdom_node *nodes, struct cdom_shadow *shadows,
                unsigned int capacity, unsigned char *command, unsigned int command_size);
 unsigned int cdom_node_add(struct cdom_ui *ui, unsigned int parent, unsigned int tag);
@@ -286,6 +300,36 @@ void cdom_wasm_input(unsigned int node, unsigned int length);
 static const char cdom_tag_names[] CDOM_ROM =
     "\0#text\0div\0span\0p\0h1\0h2\0h3\0button\0input\0label\0section\0header\0footer"
     "\0main\0nav\0ul\0ol\0li\0a\0b\0i\0em\0strong\0small\0code\0pre\0br\0hr\0img";
+
+#ifdef CDOM_WASM
+static struct cdom_ui *cdom_wasm_ui; /* set by cdom_init, the ui cdom.js talks to */
+#endif
+
+static unsigned int cdom_assert_first_line;
+static unsigned int cdom_assert_failures;
+
+/* Records the first failed assertion; always returns 0 so the caller recovers. */
+int cdom_assert_failed(unsigned int line)
+{
+    if (cdom_assert_failures == 0) {
+        cdom_assert_first_line = line;
+    }
+    if (cdom_assert_failures < 65535u) {
+        cdom_assert_failures++;
+    }
+    return 0;
+}
+
+/* Line in cdom.h of the first failed assertion, 0 if none failed. */
+unsigned int cdom_assert_line(void)
+{
+    return cdom_assert_first_line;
+}
+
+unsigned int cdom_assert_count(void)
+{
+    return cdom_assert_failures;
+}
 
 static int cdom_is_space(char c)
 {
@@ -363,8 +407,11 @@ static unsigned int cdom_format_va(char *out, unsigned int size, const char *for
     char digits[24];
     char c;
 
-    if (size == 0) {
+    if (!CDOM_ASSERT(out != 0) || size == 0) {
         return 0;
+    }
+    if (format == 0) {
+        format_length = 0;
     }
     while (i < format_length) {
         c = CDOM_ROM_BYTE(format + i);
@@ -432,6 +479,9 @@ static unsigned int cdom_format_va(char *out, unsigned int size, const char *for
             out[n++] = c; /* %% and anything unknown */
         }
     }
+    if (!CDOM_ASSERT(n < size)) {
+        n = size - 1;
+    }
     out[n] = 0;
     return n;
 }
@@ -439,10 +489,14 @@ static unsigned int cdom_format_va(char *out, unsigned int size, const char *for
 /* Next node in pre-order. Roots are chained as siblings. */
 static unsigned int cdom_next(const struct cdom_ui *ui, unsigned int index)
 {
+    unsigned int steps;
+    if (!CDOM_ASSERT(index < ui->count)) {
+        return CDOM_NONE;
+    }
     if (ui->node[index].first_child != CDOM_NONE) {
         return ui->node[index].first_child;
     }
-    while (index != CDOM_NONE) {
+    for (steps = 0; index != CDOM_NONE && CDOM_ASSERT(steps < ui->count && index < ui->count); steps++) {
         if (ui->node[index].next_sibling != CDOM_NONE) {
             return ui->node[index].next_sibling;
         }
@@ -451,10 +505,26 @@ static unsigned int cdom_next(const struct cdom_ui *ui, unsigned int index)
     return CDOM_NONE;
 }
 
+/* Last sibling in the chain starting at first, bounded by the pool. */
+static unsigned int cdom_last_sibling(const struct cdom_ui *ui, unsigned int first)
+{
+    unsigned int steps;
+    for (steps = 0; ui->node[first].next_sibling != CDOM_NONE; steps++) {
+        if (!CDOM_ASSERT(steps < ui->count && ui->node[first].next_sibling < ui->count)) {
+            break;
+        }
+        first = ui->node[first].next_sibling;
+    }
+    return first;
+}
+
 const char *cdom_tag_name(unsigned int tag, unsigned int *length)
 {
     const char *name = cdom_tag_names;
     unsigned int n = 0;
+    if (!CDOM_ASSERT(tag < CDOM_TAG_COUNT)) {
+        tag = CDOM_TAG_FREE;
+    }
     while (tag) {
         while (CDOM_ROM_BYTE(name)) {
             name++;
@@ -482,6 +552,13 @@ void cdom_init(struct cdom_ui *ui, struct cdom_node *nodes, struct cdom_shadow *
                unsigned int capacity, unsigned char *command, unsigned int command_size)
 {
     unsigned int i;
+    if (!CDOM_ASSERT(nodes != 0 && shadows != 0) || !CDOM_ASSERT(command != 0 || command_size == 0)) {
+        capacity = 0;
+        command_size = 0;
+    }
+#ifdef CDOM_WASM
+    cdom_wasm_ui = ui; /* the last initialized ui is the one cdom.js drives */
+#endif
     ui->node = nodes;
     ui->shadow = shadows;
     ui->command = command;
@@ -510,6 +587,9 @@ unsigned int cdom_node_add(struct cdom_ui *ui, unsigned int parent, unsigned int
     unsigned int last;
     struct cdom_node *node;
 
+    if (!CDOM_ASSERT(parent == CDOM_NONE || parent < ui->count) || !CDOM_ASSERT(tag < CDOM_TAG_COUNT)) {
+        return CDOM_NONE;
+    }
     if (ui->count >= ui->capacity) {
         return CDOM_NONE;
     }
@@ -545,9 +625,7 @@ unsigned int cdom_node_add(struct cdom_ui *ui, unsigned int parent, unsigned int
         }
         return index;
     }
-    while (ui->node[last].next_sibling != CDOM_NONE) {
-        last = ui->node[last].next_sibling;
-    }
+    last = cdom_last_sibling(ui, last);
     ui->node[last].next_sibling = (unsigned char)index;
     return index;
 }
@@ -561,11 +639,17 @@ unsigned int cdom_load_template(struct cdom_ui *ui, const struct cdom_template_n
     unsigned int i;
     unsigned int last;
 
-    if (count == 0 || count > (unsigned int)ui->capacity - base) {
+    if (!CDOM_ASSERT(table != 0) || count == 0 || count > (unsigned int)ui->capacity - base) {
         return CDOM_NONE;
     }
     for (i = 0; i < count; i++) {
         CDOM_ROM_TEMPLATE_READ(&entry, &table[i]);
+        if (!CDOM_ASSERT(entry.tag < CDOM_TAG_COUNT) ||
+            !CDOM_ASSERT((entry.parent == CDOM_NONE || entry.parent < count) &&
+                         (entry.first_child == CDOM_NONE || entry.first_child < count) &&
+                         (entry.next_sibling == CDOM_NONE || entry.next_sibling < count))) {
+            return CDOM_NONE; /* a corrupt table; the pool is left untouched */
+        }
         node = &ui->node[base + i];
         node->attr = entry.attr;
         node->format = entry.format;
@@ -588,10 +672,7 @@ unsigned int cdom_load_template(struct cdom_ui *ui, const struct cdom_template_n
     if (ui->root == CDOM_NONE) {
         ui->root = (unsigned char)base;
     } else {
-        last = ui->root;
-        while (ui->node[last].next_sibling != CDOM_NONE) {
-            last = ui->node[last].next_sibling;
-        }
+        last = cdom_last_sibling(ui, ui->root);
         ui->node[last].next_sibling = (unsigned char)base;
     }
     return base;
@@ -601,10 +682,13 @@ void cdom_node_format(struct cdom_ui *ui, unsigned int index, ...)
 {
     va_list args;
     struct cdom_node *node;
-    if (index >= ui->count) {
+    if (!CDOM_ASSERT(index < ui->count)) {
         return;
     }
     node = &ui->node[index];
+    if (!CDOM_ASSERT(node->tag != CDOM_TAG_FREE)) {
+        return;
+    }
     node->static_text = 0;
     va_start(args, index);
     cdom_format_va(node->text, CDOM_TEXT_SIZE, node->format, node->format_length, args);
@@ -614,7 +698,7 @@ void cdom_node_format(struct cdom_ui *ui, unsigned int index, ...)
 void cdom_node_set_text(struct cdom_ui *ui, unsigned int index, const char *text)
 {
     unsigned int n = 0;
-    if (index >= ui->count) {
+    if (!CDOM_ASSERT(index < ui->count) || !CDOM_ASSERT(text != 0)) {
         return;
     }
     ui->node[index].static_text = 0;
@@ -646,9 +730,13 @@ int cdom_sync(struct cdom_ui *ui)
     unsigned int index;
     unsigned int skip;
     unsigned int i;
+    unsigned int steps;
     char c;
 
     ui->command_length = 0;
+    if (!CDOM_ASSERT(out != 0 || ui->command_size == 0)) {
+        return 0;
+    }
 
     /* 1. create every element the shim has not seen */
     for (index = 0; index < ui->count; index++) {
@@ -696,7 +784,7 @@ int cdom_sync(struct cdom_ui *ui)
 
     /* 2. attach in tree order, so siblings end up in order */
     index = ui->root;
-    while (index != CDOM_NONE) {
+    for (steps = 0; index != CDOM_NONE && CDOM_ASSERT(steps < ui->count); steps++) {
         shadow = &ui->shadow[index];
         if (!(shadow->sync & CDOM_SYNC_ATTACHED)) {
             if (ui->command_length + 3 > ui->command_size) {
@@ -753,14 +841,18 @@ int cdom_sync(struct cdom_ui *ui)
             }
         }
     }
+    (void)CDOM_ASSERT(ui->command_length <= ui->command_size);
     return 0;
 }
 
 int cdom_event_push(struct cdom_ui *ui, unsigned int type, unsigned int node)
 {
     unsigned int slot;
-    if (ui->event_count >= CDOM_EVENT_QUEUE || node >= ui->count) {
+    if (!CDOM_ASSERT(node < ui->count) || !CDOM_ASSERT(ui->event_count <= CDOM_EVENT_QUEUE)) {
         return 0;
+    }
+    if (ui->event_count == CDOM_EVENT_QUEUE) {
+        return 0; /* full: the event is dropped */
     }
     slot = (ui->event_head + ui->event_count) % CDOM_EVENT_QUEUE;
     ui->event[slot].type = (unsigned char)type;
@@ -771,6 +863,10 @@ int cdom_event_push(struct cdom_ui *ui, unsigned int type, unsigned int node)
 
 int cdom_event_poll(struct cdom_ui *ui, struct cdom_event *event)
 {
+    if (!CDOM_ASSERT(ui->event_count <= CDOM_EVENT_QUEUE && ui->event_head < CDOM_EVENT_QUEUE)) {
+        ui->event_count = 0;
+        ui->event_head = 0;
+    }
     if (ui->event_count == 0) {
         event->type = CDOM_EVENT_NONE;
         event->node = CDOM_NONE;
@@ -787,7 +883,7 @@ int cdom_event_poll(struct cdom_ui *ui, struct cdom_event *event)
 void cdom_input_set(struct cdom_ui *ui, unsigned int index, const char *text, unsigned int length)
 {
     unsigned int i;
-    if (index >= ui->count) {
+    if (!CDOM_ASSERT(index < ui->count) || !CDOM_ASSERT(text != 0 || length == 0)) {
         return;
     }
     if (length > CDOM_TEXT_SIZE - 1) {
@@ -808,6 +904,10 @@ int cdom_attr_next(const char *attr, unsigned int length, unsigned int *position
     unsigned int p = *position;
     char c;
     char quote;
+
+    if (attr == 0 || !CDOM_ASSERT(p <= length)) {
+        return 0;
+    }
 
     while (p < length && (cdom_is_space(CDOM_ROM_BYTE(attr + p)) || CDOM_ROM_BYTE(attr + p) == '/')) {
         p++;
@@ -899,6 +999,9 @@ static int cdom_render_piece(struct cdom_render *state, char *out, unsigned int 
     const char *entity;
     char c;
 
+    if (!CDOM_ASSERT(*written <= size) || !CDOM_ASSERT(source != 0 || length == 0)) {
+        return 1;
+    }
     for (i = 0; i < length; i++) {
         c = (mode == CDOM_PIECE_ROM) ? CDOM_ROM_BYTE(source + i) : source[i];
         if (c == 0) {
@@ -907,10 +1010,22 @@ static int cdom_render_piece(struct cdom_render *state, char *out, unsigned int 
         entity = 0;
         count = 1;
         if (mode == CDOM_PIECE_ESCAPED) {
-            if (c == '&') { entity = "&amp;"; count = 5; }
-            if (c == '<') { entity = "&lt;"; count = 4; }
-            if (c == '>') { entity = "&gt;"; count = 4; }
-            if (c == '"') { entity = "&quot;"; count = 6; }
+            if (c == '&') {
+                entity = "&amp;";
+                count = 5;
+            }
+            if (c == '<') {
+                entity = "&lt;";
+                count = 4;
+            }
+            if (c == '>') {
+                entity = "&gt;";
+                count = 4;
+            }
+            if (c == '"') {
+                entity = "&quot;";
+                count = 6;
+            }
         }
         for (j = 0; j < count; j++, k++) {
             if (k < state->offset) {
@@ -996,7 +1111,14 @@ unsigned int cdom_render_chunk(const struct cdom_ui *ui, struct cdom_render *sta
     int is_void;
     char number[24];
 
+    if (!CDOM_ASSERT(out != 0 || size == 0)) {
+        return 0;
+    }
     while (state->node != CDOM_NONE) {
+        if (!CDOM_ASSERT(state->node < ui->count && state->phase <= CDOM_RENDER_NEXT)) {
+            state->node = CDOM_NONE;
+            break;
+        }
         node = &ui->node[state->node];
         is_text = node->tag == CDOM_TAG_TEXT;
         is_input = node->tag == CDOM_TAG_INPUT;
@@ -1095,6 +1217,7 @@ unsigned int cdom_render_chunk(const struct cdom_ui *ui, struct cdom_render *sta
         }
         state->phase++;
     }
+    (void)CDOM_ASSERT(written <= size);
     return written;
 }
 
@@ -1114,7 +1237,7 @@ struct cdom_parse_frame {
 
 int cdom_component_add(struct cdom_ui *ui, const char *name, const char *source)
 {
-    if (ui->component_count >= CDOM_MAX_COMPONENTS) {
+    if (!CDOM_ASSERT(name != 0 && source != 0) || ui->component_count >= CDOM_MAX_COMPONENTS) {
         return 0;
     }
     ui->component[ui->component_count].name = name;
@@ -1165,10 +1288,14 @@ unsigned int cdom_load_string(struct cdom_ui *ui, const char *source)
     const char *name;
     const char *format;
     unsigned int format_length;
+    unsigned int steps;
     char c;
     char quote;
 
     ui->error = 0;
+    if (!CDOM_ASSERT(source != 0)) {
+        return cdom_parse_fail(ui, "no source", 0);
+    }
     frame[0].source = source;
     frame[0].position = 0;
     frame[0].bind = 0;
@@ -1176,7 +1303,11 @@ unsigned int cdom_load_string(struct cdom_ui *ui, const char *source)
     frame[0].bind_position = 0;
     frame[0].instance = CDOM_NONE;
 
-    while (frames) {
+    /* Every step consumes input or closes a frame; 65535 steps is the limit. */
+    for (steps = 0; frames; steps++) {
+        if (!CDOM_ASSERT(steps < 65535u)) {
+            return cdom_parse_fail(ui, "template too long", 0);
+        }
         f = &frame[frames - 1];
         s = f->source;
         p = f->position;
@@ -1216,6 +1347,7 @@ unsigned int cdom_load_string(struct cdom_ui *ui, const char *source)
             if (depth == 0) {
                 return cdom_parse_fail(ui, "closing tag without opening tag", p);
             }
+            (void)CDOM_ASSERT(depth <= CDOM_PARSE_DEPTH);
             depth--;
             continue;
         }
@@ -1390,6 +1522,9 @@ unsigned int cdom_node_find(const struct cdom_ui *ui, const char *id)
     struct cdom_attribute attribute;
     unsigned int position;
     unsigned int index;
+    if (!CDOM_ASSERT(id != 0)) {
+        return CDOM_NONE;
+    }
     for (index = 0; index < ui->count; index++) {
         position = 0;
         while (cdom_attr_next(ui->node[index].attr, ui->node[index].attr_length, &position, &attribute)) {
@@ -1405,6 +1540,9 @@ unsigned int cdom_node_find(const struct cdom_ui *ui, const char *id)
 unsigned int cdom_instance_find(const struct cdom_ui *ui, const char *id)
 {
     unsigned int i;
+    if (!CDOM_ASSERT(id != 0)) {
+        return CDOM_NONE;
+    }
     for (i = 0; i < ui->instance_count; i++) {
         if (cdom_rom_equal(ui->instance[i].name, ui->instance[i].name_length, id)) {
             return ui->instance[i].base;
@@ -1419,17 +1557,50 @@ unsigned int cdom_instance_find(const struct cdom_ui *ui, const char *id)
 /* WebAssembly glue for cdom.js. Export these with -Wl,--export=...         */
 
 #ifdef CDOM_WASM
-static struct cdom_ui *cdom_wasm_ui;
 static char cdom_wasm_scratch[CDOM_TEXT_SIZE * 4];
 
-void cdom_wasm_bind(struct cdom_ui *ui) { cdom_wasm_ui = ui; }
-unsigned char *cdom_wasm_commands(void) { return cdom_wasm_ui->command; }
-unsigned int cdom_wasm_command_length(void) { return cdom_wasm_ui->command_length; }
-char *cdom_wasm_input_buffer(void) { return cdom_wasm_scratch; }
-unsigned int cdom_wasm_input_size(void) { return sizeof cdom_wasm_scratch; }
-char *cdom_wasm_node_text(unsigned int node) { return cdom_wasm_ui->node[node].text; }
-void cdom_wasm_event(unsigned int type, unsigned int node) { cdom_event_push(cdom_wasm_ui, type, node); }
-void cdom_wasm_input(unsigned int node, unsigned int length) { cdom_input_set(cdom_wasm_ui, node, cdom_wasm_scratch, length); }
+void cdom_wasm_bind(struct cdom_ui *ui)
+{
+    cdom_wasm_ui = ui;
+}
+
+unsigned char *cdom_wasm_commands(void)
+{
+    return cdom_wasm_ui->command;
+}
+
+unsigned int cdom_wasm_command_length(void)
+{
+    return cdom_wasm_ui->command_length;
+}
+
+char *cdom_wasm_input_buffer(void)
+{
+    return cdom_wasm_scratch;
+}
+
+unsigned int cdom_wasm_input_size(void)
+{
+    return sizeof cdom_wasm_scratch;
+}
+
+char *cdom_wasm_node_text(unsigned int node)
+{
+    if (!CDOM_ASSERT(node < cdom_wasm_ui->count)) {
+        node = 0;
+    }
+    return cdom_wasm_ui->node[node].text;
+}
+
+void cdom_wasm_event(unsigned int type, unsigned int node)
+{
+    cdom_event_push(cdom_wasm_ui, type, node);
+}
+
+void cdom_wasm_input(unsigned int node, unsigned int length)
+{
+    cdom_input_set(cdom_wasm_ui, node, cdom_wasm_scratch, length);
+}
 #endif
 
 #endif /* CDOM_IMPLEMENTATION_DONE */

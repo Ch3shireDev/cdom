@@ -111,6 +111,12 @@ int main(void)
     test_check(strstr(reference, "Clicked 10 times") != 0, "SSR shows current state");
     printf("\n%s\n\n", reference);
 
+    test_check(cdom_assert_count() == 0, "no assertion failed during normal use");
+    test_check(cdom_event_push(&main_ui, CDOM_EVENT_CLICK, 200) == 0 && cdom_assert_count() == 1 && cdom_assert_line() != 0,
+               "bad node index is caught by an assertion and rejected");
+    cdom_node_format(&main_ui, 250, 1);
+    test_check(cdom_assert_count() == 2, "out of range format is refused");
+
     printf("%s\n", test_failures ? "FAILED" : "all tests passed");
     return test_failures != 0;
 }

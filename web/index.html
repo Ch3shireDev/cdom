@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CDOM - a frontend framework in C89</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>CDOM <small>a frontend framework in ANSI C, for embedded people</small></h1>
+  <p class="hint">
+    Both panels below are C89 compiled to WebAssembly with plain clang, no Emscripten, no libc, no malloc.
+    The C code edits a fixed pool of nodes; <code>cdom_sync()</code> diffs it and a
+    <a href="cdom.js">~100 line shim</a> applies the changes. The same pool, rendered on the server in
+    16 byte chunks: <a href="ssr.html">ssr.html</a>.
+  </p>
+  <div id="app" class="mount"><p class="hint">Loading demo.wasm...</p></div>
+  <div id="string-app" class="mount"><p class="hint">Loading string.wasm...</p></div>
+  <footer class="hint"><a href="https://github.com/Ch3shireDev/cdom">Source on GitHub</a></footer>
+</main>
+<script type="module">
+  import { cdomStart } from "./cdom.js";
+  for (const [url, id] of [["demo.wasm", "app"], ["string.wasm", "string-app"]]) {
+    cdomStart(url, document.getElementById(id)).catch((error) => {
+      document.getElementById(id).textContent = `Failed to start ${url}: ${error}`;
+      console.error(error);
+    });
+  }
+</script>
+</body>
+</html>
